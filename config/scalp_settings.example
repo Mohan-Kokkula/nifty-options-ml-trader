@@ -1,0 +1,72 @@
+# ── GRP scalper settings ────────────────────────────────────────────────
+# Copy the lines you want to change into config/settings.env (same file the
+# main bot uses). Everything here is optional; the values shown are defaults.
+
+# Safety: the scalper sends real orders ONLY when BOTH are true:
+#   DRY_RUN=false   in settings.env
+#   --live          on the command line (python -m scalp.run_scalp --live)
+# DRY_RUN=true
+
+# Weekly expiry used for option symbols (already used by the main bot)
+# NIFTY_EXPIRY=23DEC26
+
+# Chart the levels are read from (GIFT Nifty continuous future, 1 minute)
+SCALP_DATA_SYMBOL=NIFTY1!
+SCALP_DATA_EXCHANGE=NSEIX
+SCALP_DATA_BARS=1500
+# If your TradingView fetch returns UTC/other timestamps, shift them to IST:
+SCALP_DATA_TZ_OFFSET_MIN=0
+SCALP_MAX_DATA_LAG_SEC=180
+
+# Session (IST)
+SCALP_ENTRY_START=09:20
+SCALP_ENTRY_END=15:00
+SCALP_SQUARE_OFF=15:15
+
+# Rules
+# zone_touch = fill at the zone | bounce_close = wait for the candle close
+SCALP_ENTRY_MODE=zone_touch
+# points beyond the zone's far edge
+SCALP_STOP_BUFFER=20
+# T1 must be >= 1.5 x risk
+SCALP_MIN_RR=1.5
+# RR re-checked at the real fill price in the live/paper loop
+SCALP_LIVE_MIN_RR=1.2
+SCALP_MAX_RISK_PTS=45
+SCALP_TOUCH_LOOKBACK=3
+# zone entries before the ribbon turns (half size)
+SCALP_ALLOW_COUNTER_RIBBON=true
+SCALP_REQUIRE_FVG=false
+SCALP_REQUIRE_BOI=false
+SCALP_FVG_MIN_SIZE=3
+SCALP_BE_AFTER_T1=true
+SCALP_COOLDOWN_BARS=3
+SCALP_MAX_TRADES_PER_DAY=6
+SCALP_MAX_DAILY_LOSS_PTS=120
+
+SCALP_ENABLE_SUPPORT_LONG=true
+SCALP_ENABLE_RESISTANCE_SHORT=true
+SCALP_ENABLE_CPR_SHORT=true
+SCALP_ENABLE_CPR_HOLD_LONG=true
+SCALP_ENABLE_BREAK_RETEST=true
+
+# Sizing (lots of NIFTY weekly options; half size = SCALP_LOTS // 2)
+SCALP_LOTS=2
+SCALP_LOT_SIZE=65
+# CE = ATM-100, PE = ATM+100
+SCALP_ITM_OFFSET=100
+# rupee estimates only
+SCALP_OPTION_DELTA=0.65
+SCALP_COST_PER_ORDER=40
+SCALP_PRODUCT=MIS
+# read scalp/executor.py before enabling
+SCALP_USE_EXCHANGE_SL=false
+
+# Paper mode: log real option quotes through Kotak (needs a login) or not
+SCALP_PAPER_USE_KOTAK=true
+
+# Files
+SCALP_POLL_SECS=10
+SCALP_JOURNAL_PATH=logs/scalp_journal.csv
+SCALP_RISK_STATE=data/scalp_risk_state.json
+SCALP_CPR_OVERRIDES=config/scalp_cpr_overrides.json
