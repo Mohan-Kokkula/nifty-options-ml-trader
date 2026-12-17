@@ -41,6 +41,8 @@ SCALP_REQUIRE_BOI=false
 SCALP_FVG_MIN_SIZE=3
 SCALP_BE_AFTER_T1=true
 SCALP_COOLDOWN_BARS=3
+# true = each setup fires only once per hour block (off: it may fire again after the cooldown)
+SCALP_ONE_SIGNAL_PER_SETUP_PER_BLOCK=false
 SCALP_MAX_TRADES_PER_DAY=6
 SCALP_MAX_DAILY_LOSS_PTS=120
 

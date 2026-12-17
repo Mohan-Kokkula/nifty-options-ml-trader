@@ -166,8 +166,19 @@ def test_short_from_cpr_targets_support():
     assert any(e.kind == "EXIT" and e.reason == "T1" for e in ev)
 
 
-def test_one_signal_per_setup_per_block():
+def test_setup_can_fire_again_after_cooldown():
     eng = GRPScalpEngine(_cfg())
+    _feed(eng, [
+        _row(1000, 1001, 985, 988), _row(988, 996, 987, 995),      # entry
+        _row(995, 996, 955, 958),                                  # stopped
+        _row(958, 959, 957, 958), _row(958, 959, 957, 958), _row(958, 959, 957, 958),  # cooldown
+        _row(958, 989, 965, 988), _row(988, 996, 987, 995),        # same setup again
+    ])
+    assert len(eng.closed) == 1 and eng.position is not None
+
+
+def test_one_signal_per_setup_per_block_when_enabled():
+    eng = GRPScalpEngine(_cfg(one_signal_per_setup_per_block=True))
     _feed(eng, [
         _row(1000, 1001, 985, 988), _row(988, 996, 987, 995),      # entry
         _row(995, 996, 955, 958),                                  # stopped

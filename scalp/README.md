@@ -41,7 +41,8 @@ B2 or the breakout line yet, and the rules below don't need them.
 * Only if **T1 ≥ 1.5 × risk** and risk ≤ 45 pts.
 * Against the ribbon → **half size**; the rest is added when the ribbon turns your way (before T1).
 * After T1 the stop moves to entry. Square-off 15:15.
-* One signal per setup per hour block, max 6 trades/day, 3-bar cooldown after a stop, −120 pt daily cap.
+* Max 6 trades/day, 3-bar cooldown after a stop, −120 pt daily cap. A setup may fire again in the same
+  hour block after the cooldown (`SCALP_ONE_SIGNAL_PER_SETUP_PER_BLOCK=true` restores one per block).
 * FVG and BOI are recorded on every trade; set `SCALP_REQUIRE_FVG=true` / `SCALP_REQUIRE_BOI=true` to make them filters.
 
 Long signals buy an ITM weekly **CE** (ATM − 100), short signals buy an ITM

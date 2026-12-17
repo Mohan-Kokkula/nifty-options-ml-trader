@@ -183,7 +183,10 @@ class GRPScalpEngine:
 
     def abandon(self) -> None:
         """Drop the open position without exit events -- its ENTRY order never
-        filled. The setup stays used for the block (no immediate re-signal)."""
+        filled. The setup stays used for the block (no immediate re-signal);
+        the trade does not count towards the daily cap."""
+        if self.position is not None:
+            self.trades_today = max(0, self.trades_today - 1)
         self.position = None
 
     def force_exit(self, ts: pd.Timestamp, price: float, reason: str) -> list[Event]:
@@ -337,7 +340,7 @@ class GRPScalpEngine:
 
     def _passes_filters(self, p: Plan, blk) -> bool:
         c = self.cfg
-        if (p.setup, blk) in self.used:          # first signal per setup per block only
+        if c.one_signal_per_setup_per_block and (p.setup, blk) in self.used:
             return False
         if p.risk <= 3 or p.risk > c.max_risk_pts:
             return False

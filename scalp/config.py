@@ -69,6 +69,7 @@ class ScalpConfig:
     fvg_lookback: int = 5
     be_after_t1: bool = True              # move stop to entry once T1 is booked
     cooldown_bars_after_stop: int = 3
+    one_signal_per_setup_per_block: bool = False   # off: a setup may fire again after a stop/exit
     max_trades_per_day: int = 6
     max_daily_loss_pts: float = 120.0     # backtest + paper guard (live also uses RiskManager)
 
@@ -123,6 +124,8 @@ class ScalpConfig:
             fvg_lookback=int(_env("SCALP_FVG_LOOKBACK", str(cls.fvg_lookback))),
             be_after_t1=_bool("SCALP_BE_AFTER_T1", cls.be_after_t1),
             cooldown_bars_after_stop=int(_env("SCALP_COOLDOWN_BARS", str(cls.cooldown_bars_after_stop))),
+            one_signal_per_setup_per_block=_bool("SCALP_ONE_SIGNAL_PER_SETUP_PER_BLOCK",
+                                                 cls.one_signal_per_setup_per_block),
             max_trades_per_day=int(_env("SCALP_MAX_TRADES_PER_DAY", str(cls.max_trades_per_day))),
             max_daily_loss_pts=float(_env("SCALP_MAX_DAILY_LOSS_PTS", str(cls.max_daily_loss_pts))),
             lots=int(_env("SCALP_LOTS", str(cls.lots))),
