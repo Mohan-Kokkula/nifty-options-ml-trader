@@ -46,7 +46,47 @@ B2 or the breakout line yet, and the rules below don't need them.
 * FVG and BOI are recorded on every trade; set `SCALP_REQUIRE_FVG=true` / `SCALP_REQUIRE_BOI=true` to make them filters.
 
 Long signals buy an ITM weekly **CE** (ATM − 100), short signals buy an ITM
-weekly **PE** (ATM + 100). The account never sells options.
+weekly **PE** (ATM + 100). The account never sells options. `SCALP_ITM_OFFSET=200`
+gives the GRP webinar's strikes (ATM ∓ 200, premium usually 200–300).
+
+### GRP sweep-and-reclaim (added 22 Dec 2026, off by default)
+
+`SCALP_ENABLE_SWEEP=true`. The only GRP rule so far that made money after costs in
+both halves of a Sep–Dec 2026 test (1-min GIFT, Pine backtest, 1.75 pts costs per
+trade, rules fixed on Sep–Oct before looking at Nov–Dec).
+
+| | |
+|---|---|
+| Long | a 1-min candle wicks ≥ 2 pts below the **bottom of Golden Support** (or below **CPR low** when the last 2 closes were above CPR) and closes back above it, with **buying pressure** |
+| Short | mirror: above the **top of Golden Resistance**, or above **CPR high** coming from below, with **selling pressure** |
+| Trend filter | longs only while the **60-bar regression slope** is up, shorts only while it is down (the webinar's "1-hour trend") |
+| Stop | sweep wick ∓ 3, max risk 40 |
+| Exit | whole position: once the next GRP level (≥ 10 pts away) has traded, exit on the first opposite pressure candle close; else stop or 15:15 |
+| Limits | each level once per hour block; no RR / ribbon / FVG gates |
+
+| Period | Trades | Win % | Pts/trade before costs |
+|---|---|---|---|
+| Sep–Oct (design) | 11 | 45 | +15.2 |
+| Nov–Dec (check) | 14 | 50 | +16.1 |
+| Without the trend filter | 67 | 33 | +6.4 |
+
+About one trade every three days — far too few to trust yet. Paper-trade it
+with the other setups switched off:
+
+```
+SCALP_ENABLE_SWEEP=true
+SCALP_ENABLE_SUPPORT_LONG=false
+SCALP_ENABLE_RESISTANCE_SHORT=false
+SCALP_ENABLE_CPR_SHORT=false
+SCALP_ENABLE_CPR_HOLD_LONG=false
+SCALP_ENABLE_BREAK_RETEST=false
+```
+
+Tested and **rejected** (lost money after costs in at least one half): the
+webinar's two-candle pattern (green→red sell / red→green buy at a GRP level, in
+the trend direction, closing beyond the breakout identifier, stop at the
+pattern, 20 or 30-pt target): Sep–Oct +2.5, Nov–Dec −2.7 pts/trade after costs.
+Without the breakout-identifier condition it was ~0 even on Sep–Oct.
 
 ## Run
 

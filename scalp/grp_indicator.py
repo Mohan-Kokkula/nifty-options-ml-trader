@@ -235,14 +235,34 @@ def add_fvg_columns(df: pd.DataFrame, min_size: float = 3.0) -> pd.DataFrame:
     return out
 
 
+def add_regression_slope(df: pd.DataFrame, length: int = 60) -> pd.DataFrame:
+    """``lr_slope``: slope (points per bar) of the least-squares line through the
+    last ``length`` closes -- the "1-hour regression trend" from the GRP webinar.
+
+    Same value as Pine's ``ta.linreg(close, length, 0) - ta.linreg(close, length, 1)``.
+    """
+    _check_ohlc(df)
+    out = df.copy()
+    y = out["close"].to_numpy(dtype=float)
+    slope = np.full(len(y), np.nan)
+    if len(y) >= length:
+        xc = np.arange(length, dtype=float) - (length - 1) / 2.0
+        win = np.lib.stride_tricks.sliding_window_view(y, length)
+        slope[length - 1:] = win @ xc / float(xc @ xc)
+    out["lr_slope"] = slope
+    return out
+
+
 def build_frame(
     df: pd.DataFrame,
     fvg_min: float = 3.0,
     seed_ha: Optional[tuple[float, float]] = None,
     cpr_overrides: Optional[Mapping[pd.Timestamp, tuple[float, float]]] = None,
+    lr_len: int = 60,
 ) -> pd.DataFrame:
-    """One frame with OHLC, ribbon, BOI, FVG flags and the block's Golden levels."""
-    frame = add_fvg_columns(add_trend_columns(df), fvg_min)
+    """One frame with OHLC, ribbon, BOI, FVG flags, the 60-bar regression slope
+    and the block's Golden levels."""
+    frame = add_regression_slope(add_fvg_columns(add_trend_columns(df), fvg_min), lr_len)
     levels = compute_block_levels(df, seed_ha=seed_ha, cpr_overrides=cpr_overrides)
     frame["block_start"] = block_start(frame.index)
     frame = frame.join(levels, on="block_start")

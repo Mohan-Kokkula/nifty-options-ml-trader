@@ -22,6 +22,22 @@ Setups (all levels are the current hourly block's Golden levels):
                    zone from the other side and is rejected.
                    stop = zone's other edge + 20, T1 = next level
 
+  SWEEP_LONG/SHORT (off by default, SCALP_ENABLE_SWEEP=true)
+                   one 1-min candle wicks >= 2 pts beyond a Golden level and
+                   closes back inside, and is a pressure candle the trade's way:
+                     long:  bottom of Golden Support, or CPR low coming from above
+                     short: top of Golden Resistance, or CPR high coming from below
+                   Each level fires once per block (a close through it also
+                   uses it up). Trend filter: longs only while the 60-bar
+                   regression slope is up, shorts only while it is down.
+                   stop = sweep wick -/+ 3, max risk 40. Target level = next
+                   GRP level >= 10 pts away (CPR, then the zone, then next).
+                   Exit: no T1 split -- once price has reached the target
+                   level, the whole position leaves on the first opposite
+                   pressure candle close; else stop or EOD.
+                   Backtest (Pine, 1-min GIFT, 1.75 pts costs): Sep-Oct 2026
+                   11 trades +15.2 pts/trade, Nov-Dec 14 trades +16.1.
+
 Filters: T1 >= min_rr x risk, risk <= max_risk_pts, one entry per setup per
 block, max trades per day, cooldown after a stop, daily loss cap (points).
 Zone entries taken against the ribbon are half size; the other half is added
@@ -48,6 +64,20 @@ from scalp.config import ScalpConfig
 LONG, SHORT = 1, -1
 
 ZONE_SETUPS = {"LONG_SUPPORT", "SHORT_RESIST", "SHORT_CPR"}
+SWEEP_SETUPS = {"SWEEP_LONG", "SWEEP_SHORT"}
+
+
+def pressure(row) -> tuple[bool, bool]:
+    """(buying pressure, selling pressure) for one candle: a close near the
+    high with a long lower wick (or a strong green body), and the mirror."""
+    o, h, l, c = row["open"], row["high"], row["low"], row["close"]
+    rng = max(h - l, 0.5)
+    clv = (2 * c - h - l) / rng
+    low_wick = (min(o, c) - l) / rng
+    up_wick = (h - max(o, c)) / rng
+    buy = (clv >= 0.3 and low_wick >= 0.4) or (c > o and clv >= 0.6)
+    sell = (clv <= -0.3 and up_wick >= 0.4) or (c < o and clv <= -0.6)
+    return bool(buy), bool(sell)
 
 
 @dataclass
@@ -77,6 +107,7 @@ class Plan:
     ribbon_agrees: bool
     fvg_confirmed: bool
     boi_agrees: bool
+    exit_style: str = "t1_split"   # "t1_split" | "level_pressure" (sweep)
 
     @property
     def risk(self) -> float:
@@ -102,6 +133,7 @@ class Position:
     added: bool = False
     realized_pts: float = 0.0       # sum(side * (exit - entry) * lots)
     stop_moved_bar: Optional[pd.Timestamp] = None
+    reached: bool = False           # level_pressure: target level has traded
     max_lots: int = 0
     exits: list = field(default_factory=list)
 
@@ -134,7 +166,11 @@ class GRPScalpEngine:
         self.touch: dict[str, _Touch] = {}
         self.broken: dict[str, pd.Timestamp] = {}
         self.prev: Optional[pd.Series] = None
+        self.prev2: Optional[pd.Series] = None
         self.recent_fvg: list[tuple[int, int]] = []   # (bar, +1 bull / -1 bear)
+        self.sweep_block = None
+        self.sweep_live = {"sup": True, "res": True, "cpr_l": True, "cpr_s": True}
+        self.sweep_sig = 0                             # this bar: +1 long / -1 short / 0
 
     # ── public API ──────────────────────────────────────────────────────
 
@@ -160,6 +196,7 @@ class GRPScalpEngine:
                     # the zone fill happened inside this bar: honour a same-bar stop
                     events += self._check_range(ts, row["high"], row["low"], stop_only=True)
 
+        self.prev2 = self.prev
         self.prev = row
         return events
 
@@ -221,9 +258,11 @@ class GRPScalpEngine:
         return not pd.isna(row.get("s_near"))
 
     def _remember(self, row: pd.Series) -> None:
-        """Track zone touches, breaks and recent FVGs for the current block."""
+        """Track zone touches, breaks, sweeps and recent FVGs for the current block."""
+        self.sweep_sig = 0
         if pd.isna(row.get("s_near")):
             return
+        self._detect_sweep(row)
         buf = self.cfg.stop_buffer
         blk = row["block_start"]
         prev_close = self.prev["close"] if self.prev is not None else row["open"]
@@ -255,6 +294,63 @@ class GRPScalpEngine:
         horizon = self.n - self.cfg.fvg_lookback
         self.recent_fvg = [f for f in self.recent_fvg if f[0] > horizon]
 
+    def _detect_sweep(self, row: pd.Series) -> None:
+        """Mark a sweep-and-reclaim of a Golden level on this bar (one per level
+        per block; a close through the zone edge also uses it up). Runs on
+        every bar, in or out of a trade, exactly like the backtested Pine."""
+        blk = row["block_start"]
+        if blk != self.sweep_block:
+            self.sweep_block = blk
+            self.sweep_live = {"sup": True, "res": True, "cpr_l": True, "cpr_s": True}
+        live, w = self.sweep_live, self.cfg.sweep_min_wick
+        h, l, c = row["high"], row["low"], row["close"]
+        closes = [r["close"] for r in (self.prev, self.prev2) if r is not None]
+        from_above = any(x > row["cpr_hi"] for x in closes)
+        from_below = any(x < row["cpr_lo"] for x in closes)
+        long_sig = short_sig = False
+        if live["sup"]:
+            if l <= row["s_far"] - w and c > row["s_far"]:
+                long_sig, live["sup"] = True, False
+            elif c < row["s_far"]:
+                live["sup"] = False
+        if live["res"]:
+            if h >= row["r_far"] + w and c < row["r_far"]:
+                short_sig, live["res"] = True, False
+            elif c > row["r_far"]:
+                live["res"] = False
+        if live["cpr_l"] and from_above and l <= row["cpr_lo"] - w and c > row["cpr_lo"]:
+            long_sig, live["cpr_l"] = True, False
+        if live["cpr_s"] and from_below and h >= row["cpr_hi"] + w and c < row["cpr_hi"]:
+            short_sig, live["cpr_s"] = True, False
+        self.sweep_sig = LONG if long_sig else SHORT if short_sig else 0
+
+    def _sweep_plan(self, row: pd.Series) -> Optional[Plan]:
+        c = self.cfg
+        side = self.sweep_sig
+        buy_p, sell_p = pressure(row)
+        if side == LONG and not buy_p or side == SHORT and not sell_p:
+            return None
+        if c.sweep_trend_filter:
+            slope = row.get("lr_slope", float("nan"))
+            if pd.isna(slope) or (1 if slope > 0 else -1) != side:
+                return None
+        cl = float(row["close"])
+        if side == LONG:
+            stop = row["low"] - c.sweep_stop_pad
+            ladder = (row["cpr_lo"], row["r_near"], row["r_next"])
+            target = next((x for x in ladder if not pd.isna(x) and x >= cl + 10), None)
+        else:
+            stop = row["high"] + c.sweep_stop_pad
+            ladder = (row["cpr_hi"], row["s_near"], row["s_next"])
+            target = next((x for x in ladder if not pd.isna(x) and x <= cl - 10), None)
+        if target is None:
+            return None
+        return Plan(setup="SWEEP_LONG" if side == LONG else "SWEEP_SHORT", side=side,
+                    entry=cl, stop=float(stop), t1=float(target), ext_trigger=float(target),
+                    t2=float(target), lots=c.lots, ribbon_agrees=int(row["st_dir"]) == side,
+                    fvg_confirmed=any(d == side for _, d in self.recent_fvg),
+                    boi_agrees=int(row["boi_dir"]) == side, exit_style="level_pressure")
+
     def _touched(self, name: str, blk) -> Optional[_Touch]:
         t = self.touch.get(f"{name}|{blk}")
         if t and self.n - t.bar <= self.cfg.touch_lookback:
@@ -278,6 +374,9 @@ class GRPScalpEngine:
         green, red = cl > o, cl < o
         zone = c.entry_mode == "zone_touch"
         out: list[Optional[Plan]] = []
+
+        if c.enable_sweep and self.sweep_sig:
+            out.append(self._sweep_plan(row))
 
         if c.enable_support_long and self._touched("support", blk):
             if zone and l <= row["s_near"]:
@@ -342,6 +441,8 @@ class GRPScalpEngine:
         c = self.cfg
         if c.one_signal_per_setup_per_block and (p.setup, blk) in self.used:
             return False
+        if p.setup in SWEEP_SETUPS:       # tested as is: no RR / ribbon / FVG gates
+            return 3 < p.risk <= c.sweep_max_risk
         if p.risk <= 3 or p.risk > c.max_risk_pts:
             return False
         if p.rr < c.min_rr:
@@ -384,6 +485,10 @@ class GRPScalpEngine:
             return self._exit_all(ts, pos.stop, reason)
         if stop_only:
             return []
+        if pos.plan.exit_style == "level_pressure":
+            if s * (favour - pos.plan.t1) >= 0:
+                pos.reached = True
+            return []
         events: list[Event] = []
         if not pos.t1_done and s * (favour - pos.plan.t1) >= 0:
             book = pos.lots_open // 2 if pos.lots_open >= 2 else pos.lots_open
@@ -403,6 +508,12 @@ class GRPScalpEngine:
         s = pos.side
         st = int(row["st_dir"])
         events: list[Event] = []
+
+        if pos.plan.exit_style == "level_pressure":
+            buy_p, sell_p = pressure(row)
+            if pos.reached and ((s == LONG and sell_p) or (s == SHORT and buy_p)):
+                events += self._exit_all(ts, row["close"], "LEVEL+P")
+            return events
 
         if not pos.t1_done and not pos.added and pos.lots_open < pos.lots_target and st == s:
             add = pos.lots_target - pos.lots_open

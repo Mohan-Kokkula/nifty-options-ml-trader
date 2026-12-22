@@ -115,7 +115,8 @@ class ScalpLoop:
         if df.empty or len(df) < 120:
             logger.warning("not enough bars (%d)", len(df))
             return
-        frame = build_frame(df, fvg_min=self.cfg.fvg_min_size, cpr_overrides=self.cfg.cpr_overrides)
+        frame = build_frame(df, fvg_min=self.cfg.fvg_min_size, cpr_overrides=self.cfg.cpr_overrides,
+                            lr_len=self.cfg.sweep_trend_len)
         bar_end = frame.index + pd.Timedelta(minutes=1)
         closed = frame[bar_end <= pd.Timestamp(now)]
         forming = frame[bar_end > pd.Timestamp(now)]
@@ -155,10 +156,14 @@ class ScalpLoop:
                 if ev.kind == "ENTRY" and ts == new.index[-1] and self.engine.position is not None:
                     # the order goes out now, not at the zone: re-check the trade at the real price
                     px = last_px if last_px is not None else float(row["close"])
-                    planned_risk = self.engine.position.plan.risk
+                    plan = self.engine.position.plan
+                    planned_risk = plan.risk
                     rr = self.engine.reprice_entry(px)
                     live_risk = abs(px - self.engine.position.stop)
-                    if rr < self.cfg.live_min_rr or live_risk < 0.5 * planned_risk:
+                    # sweep entries were tested without an RR gate: only require the
+                    # target level to still be ahead of the fill
+                    min_rr = 1e-9 if plan.exit_style == "level_pressure" else self.cfg.live_min_rr
+                    if rr < min_rr or live_risk < 0.5 * planned_risk:
                         logger.info("entry %s skipped: price %.1f leaves RR %.2f, risk %.1f "
                                     "(planned %.1f)", ev.setup, px, rr, live_risk, planned_risk)
                         self.engine.abandon()

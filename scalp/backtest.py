@@ -63,7 +63,8 @@ def fetch_tv(cfg: ScalpConfig, n_bars: int) -> pd.DataFrame:
 
 def run(df: pd.DataFrame, cfg: ScalpConfig, start: Optional[str] = None,
         end: Optional[str] = None) -> tuple[pd.DataFrame, GRPScalpEngine]:
-    frame = build_frame(df, fvg_min=cfg.fvg_min_size, cpr_overrides=cfg.cpr_overrides)
+    frame = build_frame(df, fvg_min=cfg.fvg_min_size, cpr_overrides=cfg.cpr_overrides,
+                        lr_len=cfg.sweep_trend_len)
     engine = GRPScalpEngine(cfg)
     lo = pd.Timestamp(start) if start else None
     hi = pd.Timestamp(end) + pd.Timedelta(days=1) if end else None

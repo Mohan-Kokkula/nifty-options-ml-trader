@@ -293,3 +293,87 @@ def test_reprice_entry_reports_rr_at_the_real_price():
     rr = eng.reprice_entry(1010)                            # real fill 20 pts worse
     assert rr == pytest.approx(70 / 50)
     assert eng.position.avg_price == 1010
+
+
+# ── GRP sweep-and-reclaim + 1-hour regression filter ───────────────────
+
+def test_regression_slope_matches_least_squares_fit():
+    from scalp.grp_indicator import add_regression_slope
+    rng = np.random.default_rng(7)
+    closes = 1000 + np.cumsum(rng.normal(0, 3, 200))
+    out = add_regression_slope(_bars(closes), length=60)
+    assert out["lr_slope"].iloc[:59].isna().all()
+    for i in (59, 120, 199):
+        expected = np.polyfit(np.arange(60), closes[i - 59:i + 1], 1)[0]
+        assert out["lr_slope"].iloc[i] == pytest.approx(expected, rel=1e-9)
+
+
+def _sweep_cfg(**kw):
+    base = dict(enable_sweep=True, enable_support_long=False, enable_resistance_short=False,
+                enable_cpr_short=False, enable_cpr_hold_long=False, enable_break_retest=False)
+    base.update(kw)
+    return _cfg(**base)
+
+
+def test_sweep_long_below_support_exits_on_selling_pressure_after_cpr():
+    eng = GRPScalpEngine(_sweep_cfg())
+    ev = _feed(eng, [
+        _row(1000, 1002, 995, 998, lr_slope=0.5),
+        _row(990, 995, 976, 993, lr_slope=0.5),     # wick 4 below s_far 980, close back above,
+                                                     # close near high -> buying pressure -> LONG 993
+        _row(993, 1060, 992, 1055, lr_slope=0.5),
+        _row(1055, 1084, 1050, 1082, lr_slope=0.5),  # trades through CPR low 1080 -> target reached
+        _row(1082, 1083, 1068, 1069, lr_slope=0.5),  # selling pressure -> exit all
+    ])
+    entry = [e for e in ev if e.kind == "ENTRY"]
+    exits = [e for e in ev if e.kind == "EXIT"]
+    assert entry[0].setup == "SWEEP_LONG" and entry[0].price == 993 and entry[0].lots == 2
+    assert entry[0].detail["stop"] == 973 and entry[0].detail["t1"] == 1080
+    assert len(exits) == 1 and exits[0].reason == "LEVEL+P" and exits[0].price == 1069
+    assert exits[0].lots == 2
+
+
+def test_sweep_needs_trend_filter_agreement_and_pressure():
+    rows = [_row(1000, 1002, 995, 998), _row(990, 995, 976, 993)]
+    # regression slope down -> no long
+    eng = GRPScalpEngine(_sweep_cfg())
+    assert not _feed(eng, [_row(1000, 1002, 995, 998, lr_slope=-0.5),
+                           _row(990, 995, 976, 993, lr_slope=-0.5)])
+    # no slope yet (warm-up) -> no trade while the filter is on
+    eng = GRPScalpEngine(_sweep_cfg())
+    assert not _feed(eng, rows)
+    # filter off -> long
+    eng = GRPScalpEngine(_sweep_cfg(sweep_trend_filter=False))
+    assert [e.setup for e in _feed(eng, rows)] == ["SWEEP_LONG"]
+    # reclaim candle without buying pressure (closes at its low) -> nothing
+    eng = GRPScalpEngine(_sweep_cfg(sweep_trend_filter=False))
+    assert not _feed(eng, [_row(1000, 1002, 995, 998), _row(995, 996, 976, 981)])
+
+
+def test_sweep_level_fires_once_per_block_and_stop_is_wick_minus_3():
+    eng = GRPScalpEngine(_sweep_cfg(sweep_trend_filter=False))
+    ev = _feed(eng, [
+        _row(1000, 1002, 995, 998),
+        _row(990, 995, 976, 993),       # LONG 993, stop 973
+        _row(993, 994, 970, 972),       # stop
+        _row(985, 995, 975, 993),       # same level again in the same block -> no new trade
+    ])
+    assert [(e.kind, e.setup) for e in ev] == [("ENTRY", "SWEEP_LONG"), ("EXIT", "SWEEP_LONG")]
+    assert ev[1].reason == "SL" and ev[1].price == 973
+
+
+def test_sweep_short_at_cpr_from_below_targets_support():
+    eng = GRPScalpEngine(_sweep_cfg(sweep_trend_filter=False))
+    ev = _feed(eng, [
+        _row(1070, 1076, 1068, 1074, st=-1),
+        _row(1074, 1093, 1073, 1076, st=-1),   # wick 3 above CPR high 1090, close back below,
+                                               # long upper wick -> SHORT 1076
+    ])
+    e = [x for x in ev if x.kind == "ENTRY"][0]
+    assert e.setup == "SWEEP_SHORT" and e.detail["stop"] == 1096 and e.detail["t1"] == 990
+
+
+def test_itm_offset_must_be_strike_multiple():
+    _cfg(itm_offset=200).validate()
+    with pytest.raises(ValueError):
+        _cfg(itm_offset=120).validate()

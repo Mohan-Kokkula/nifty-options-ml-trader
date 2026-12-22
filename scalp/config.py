@@ -62,6 +62,13 @@ class ScalpConfig:
     enable_cpr_short: bool = True
     enable_cpr_hold_long: bool = True     # CPR acting as support (half size)
     enable_break_retest: bool = True
+    # GRP sweep-and-reclaim (backtested Sep-Dec 2026 on 1-min GIFT, see README)
+    enable_sweep: bool = False
+    sweep_min_wick: float = 2.0           # wick must go this far beyond the level
+    sweep_stop_pad: float = 3.0           # stop = sweep wick -/+ this
+    sweep_max_risk: float = 40.0
+    sweep_trend_filter: bool = True       # longs only if the regression slope is up, shorts if down
+    sweep_trend_len: int = 60             # bars in the regression ("1-hour trend")
     allow_counter_ribbon: bool = True     # zone entries before the ribbon turns
     require_fvg: bool = False
     require_boi: bool = False
@@ -76,7 +83,8 @@ class ScalpConfig:
     # ── sizing / instrument ─────────────────────────────────────────────
     lots: int = 2                         # full size; half size = lots // 2 (min 1)
     lot_size: int = 65
-    itm_offset: int = 100                 # CE strike = ATM - 100, PE strike = ATM + 100
+    itm_offset: int = 100                 # CE strike = ATM - offset, PE strike = ATM + offset
+                                          # (the GRP webinar uses 200: premium ~200-300)
     strike_step: int = 50
     option_delta: float = 0.65            # for rupee estimates only
     cost_per_order: float = 40.0          # brokerage + charges estimate per order (Rs)
@@ -117,6 +125,12 @@ class ScalpConfig:
             enable_cpr_short=_bool("SCALP_ENABLE_CPR_SHORT", cls.enable_cpr_short),
             enable_cpr_hold_long=_bool("SCALP_ENABLE_CPR_HOLD_LONG", cls.enable_cpr_hold_long),
             enable_break_retest=_bool("SCALP_ENABLE_BREAK_RETEST", cls.enable_break_retest),
+            enable_sweep=_bool("SCALP_ENABLE_SWEEP", cls.enable_sweep),
+            sweep_min_wick=float(_env("SCALP_SWEEP_MIN_WICK", str(cls.sweep_min_wick))),
+            sweep_stop_pad=float(_env("SCALP_SWEEP_STOP_PAD", str(cls.sweep_stop_pad))),
+            sweep_max_risk=float(_env("SCALP_SWEEP_MAX_RISK", str(cls.sweep_max_risk))),
+            sweep_trend_filter=_bool("SCALP_SWEEP_TREND_FILTER", cls.sweep_trend_filter),
+            sweep_trend_len=int(_env("SCALP_SWEEP_TREND_LEN", str(cls.sweep_trend_len))),
             allow_counter_ribbon=_bool("SCALP_ALLOW_COUNTER_RIBBON", cls.allow_counter_ribbon),
             require_fvg=_bool("SCALP_REQUIRE_FVG", cls.require_fvg),
             require_boi=_bool("SCALP_REQUIRE_BOI", cls.require_boi),
@@ -151,6 +165,10 @@ class ScalpConfig:
             raise ValueError("SCALP_LOTS and SCALP_LOT_SIZE must be >= 1")
         if self.stop_buffer <= 0 or self.min_rr <= 0:
             raise ValueError("SCALP_STOP_BUFFER and SCALP_MIN_RR must be > 0")
+        if self.sweep_trend_len < 2:
+            raise ValueError("SCALP_SWEEP_TREND_LEN must be >= 2")
+        if self.itm_offset < 0 or self.itm_offset % self.strike_step:
+            raise ValueError(f"SCALP_ITM_OFFSET must be a multiple of {self.strike_step}")
 
 
 def load_cpr_overrides(path: str) -> dict:

@@ -52,10 +52,20 @@ SCALP_ENABLE_CPR_SHORT=true
 SCALP_ENABLE_CPR_HOLD_LONG=true
 SCALP_ENABLE_BREAK_RETEST=true
 
+# GRP sweep-and-reclaim (see scalp/README.md). To paper-trade it alone,
+# set this true and the five SCALP_ENABLE_* lines above to false.
+SCALP_ENABLE_SWEEP=false
+SCALP_SWEEP_MIN_WICK=2
+SCALP_SWEEP_STOP_PAD=3
+SCALP_SWEEP_MAX_RISK=40
+# longs only when the 60-bar regression slope is up, shorts only when down
+SCALP_SWEEP_TREND_FILTER=true
+SCALP_SWEEP_TREND_LEN=60
+
 # Sizing (lots of NIFTY weekly options; half size = SCALP_LOTS // 2)
 SCALP_LOTS=2
 SCALP_LOT_SIZE=65
-# CE = ATM-100, PE = ATM+100
+# CE = ATM-offset, PE = ATM+offset (multiple of 50). The GRP webinar uses 200.
 SCALP_ITM_OFFSET=100
 # rupee estimates only
 SCALP_OPTION_DELTA=0.65
