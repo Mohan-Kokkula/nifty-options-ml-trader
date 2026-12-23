@@ -73,7 +73,7 @@ class _PendingExit:
 
 class ScalpExecutor:
     def __init__(self, cfg: ScalpConfig, live: bool, client=None, risk_manager=None,
-                 audit=None, notifier=None):
+                 audit=None, notifier=None, label: str = "GRP"):
         if live and client is None:
             raise ValueError("live mode needs a KotakNeoClient")
         self.cfg = cfg
@@ -82,6 +82,7 @@ class ScalpExecutor:
         self.risk = risk_manager
         self.audit = audit
         self.notifier = notifier
+        self.label = label
         self.legs: dict[int, OptionLeg] = {}
         self.pending_exits: list[_PendingExit] = []
         self.halted_reason: str = ""
@@ -155,7 +156,7 @@ class ScalpExecutor:
                                            product=self.cfg.product, strategy="GRPScalp")
             if str(resp.get("status", "")).lower() != "success":
                 self._log(ev, leg=leg, premium=premium, status="REJECTED", detail=str(resp))
-                self._notify(f"GRP entry REJECTED {leg.symbol}: {resp}")
+                self._notify(f"{self.label} entry REJECTED {leg.symbol}: {resp}")
                 return False
             order_id = str(resp.get("orderid", ""))
             if self.risk is not None:
@@ -196,7 +197,7 @@ class ScalpExecutor:
         if self.live and self.cfg.use_exchange_sl:
             self._place_exchange_sl(leg, ev)
         self._log(ev, leg=leg, premium=premium, order_id=order_id, status="FILLED")
-        self._notify(f"GRP ADD {ev.lots} lot(s) {leg.symbol} @ ~{premium:.1f} (ribbon agrees)")
+        self._notify(f"{self.label} ADD {ev.lots} lot(s) {leg.symbol} @ ~{premium:.1f} (ribbon agrees)")
         return True
 
     def _exit(self, ev: Event, retry: bool = False) -> bool:
@@ -217,28 +218,30 @@ class ScalpExecutor:
                 self._log(ev, leg=leg, premium=premium, status="EXIT_FAILED", detail=str(resp))
                 if not retry:
                     self.pending_exits.append(_PendingExit(ev))
-                    self._notify(f"GRP EXIT FAILED {leg.symbol} x{qty}: {resp} -- retrying")
+                    self._notify(f"{self.label} EXIT FAILED {leg.symbol} x{qty}: {resp} -- retrying")
                 return False
             order_id = str(resp.get("orderid", ""))
 
         if premium > 0 and leg.avg_premium > 0:
             pnl = (premium - leg.avg_premium) * qty
+            basis = ""
         else:   # no option quote (paper without Kotak): estimate from the index move
+            basis = " (estimate, no option quote)"
             pnl = ev.side * (ev.price - leg.index_entry) * self.cfg.option_delta * qty
         leg.realized_rupees += pnl
         leg.lots -= lots
         if leg.lots > 0 and self.live and self.cfg.use_exchange_sl:
             self._place_exchange_sl(leg, ev)
         self._log(ev, leg=leg, premium=premium, order_id=order_id, status="FILLED",
-                  detail=f"pnl~{pnl:.0f}")
+                  detail=f"pnl~{pnl:.0f}{basis}")
         if leg.lots == 0:
             if self.live and self.risk is not None:
                 self.risk.record_trade_close(leg.realized_rupees)
-            self._notify(f"GRP EXIT {leg.symbol} ({ev.reason}) "
+            self._notify(f"{self.label} EXIT {leg.symbol} ({ev.reason}) "
                          f"P&L ~Rs {leg.realized_rupees:.0f} [{self.mode}]")
             del self.legs[ev.position_id]
         else:
-            self._notify(f"GRP booked {lots} lot(s) {leg.symbol} at {ev.reason} "
+            self._notify(f"{self.label} booked {lots} lot(s) {leg.symbol} at {ev.reason} "
                          f"(~Rs {pnl:.0f}); {leg.lots} lot(s) running")
         return True
 
@@ -286,7 +289,7 @@ class ScalpExecutor:
                 trigger_price=round(trigger, 1), limit_price=round(max(0.05, trigger - 5), 1),
                 product=self.cfg.product) or ""
         except Exception as e:                        # noqa: BLE001
-            self._notify(f"GRP exchange SL placement failed for {leg.symbol}: {e}")
+            self._notify(f"{self.label} exchange SL placement failed for {leg.symbol}: {e}")
 
     def _cancel_exchange_sl(self, leg: OptionLeg) -> None:
         if not (self.cfg.use_exchange_sl and leg.exchange_sl_id):
@@ -311,7 +314,7 @@ class ScalpExecutor:
         if not self.halted_reason:
             self.halted_reason = reason
             logger.critical("GRP scalper HALTED: %s", reason)
-            self._notify(f"🚨 GRP scalper halted: {reason}")
+            self._notify(f"🚨 {self.label} scalper halted: {reason}")
             if self.client is not None:
                 try:
                     logger.critical("open positions: %s", self.client.get_open_nifty_positions())
@@ -321,7 +324,12 @@ class ScalpExecutor:
     def _entry_text(self, ev: Event, leg: OptionLeg, premium: float) -> str:
         d = ev.detail
         side = "LONG" if ev.side == LONG else "SHORT"
-        return (f"GRP {side} {ev.setup} [{self.mode}] {ev.lots} lot(s) {leg.symbol} ~{premium:.1f}\n"
+        if "t1" not in d:                             # no fixed target (DD Nifty)
+            stop = d.get("stop", float("nan"))
+            return (f"{self.label} {side} [{self.mode}] {ev.lots} lot(s) {leg.symbol} ~{premium:.1f}\n"
+                    f"Nifty {ev.price:.1f} | SL {'none' if stop != stop else f'{stop:.1f}'} | "
+                    f"exit on SuperTrend flip or 15:15 | RSI {d.get('rsi')}")
+        return (f"{self.label} {side} {ev.setup} [{self.mode}] {ev.lots} lot(s) {leg.symbol} ~{premium:.1f}\n"
                 f"GIFT {ev.price:.1f} | SL {d.get('stop', 0):.1f} | T1 {d.get('t1', 0):.1f} | "
                 f"RR {d.get('rr')} | ribbon {ev.reason} | FVG {d.get('fvg')}")
 

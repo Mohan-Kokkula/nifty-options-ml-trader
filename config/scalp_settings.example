@@ -82,3 +82,15 @@ SCALP_POLL_SECS=10
 SCALP_JOURNAL_PATH=logs/scalp_journal.csv
 SCALP_RISK_STATE=data/scalp_risk_state.json
 SCALP_CPR_OVERRIDES=config/scalp_cpr_overrides.json
+
+# ── DD Nifty paper loop (scalp/run_dd.py, 5-minute NSE:NIFTY) ───────────
+# Paper only. Uses SCALP_LOT_SIZE, SCALP_POLL_SECS, SCALP_PAPER_USE_KOTAK,
+# SCALP_DATA_TZ_OFFSET_MIN and NIFTY_EXPIRY from above.
+DD_LOTS=1
+# CE = ATM-200, PE = ATM+200: aims at a premium near 1% of Nifty (~250)
+DD_ITM_OFFSET=200
+# skip an entry when its candle closed more than this many seconds ago
+DD_MAX_LAG_SEC=90
+# dd_stop_journal.csv and dd_nostop_journal.csv are written here
+DD_JOURNAL_DIR=logs
+DD_STATE_PATH=data/dd_state.json

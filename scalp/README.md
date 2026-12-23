@@ -88,6 +88,40 @@ the trend direction, closing beyond the breakout identifier, stop at the
 pattern, 20 or 30-pt target): Sep–Oct +2.5, Nov–Dec −2.7 pts/trade after costs.
 Without the breakout-identifier condition it was ~0 even on Sep–Oct.
 
+## DD Nifty (added 24 Dec 2026, paper only)
+
+`scalp/dd_nifty.py` (rules) and `scalp/run_dd.py` (loop) run on 5-minute
+**NSE:NIFTY** and share only the paper executor with the GRP scalper.
+
+| Same closed candle | Call | Put (mirror of the published call rules) |
+|---|---|---|
+| SuperTrend (10, 3) | up | down |
+| RSI (14) | > 70 | < 30 |
+| Daily pivots | close > R1 | close < S1 |
+| Bollinger (20, 2) | close > upper band | close < lower band |
+
+Exit: stop at the entry candle's low/high (fixed), else SuperTrend flip, else
+15:15. Entry candles must close by 15:00. No entry on the candle that closed a trade.
+
+Two books take the same entries: `DD_STOP` (with the stop) and `DD_NOSTOP`. Compare
+`logs/dd_stop_journal.csv` with `logs/dd_nostop_journal.csv`; `premium` is the Kotak
+quote (0 = no quote, P&L is then a delta estimate and says so). There is no live switch.
+
+Pine backtest, index points before costs, no option decay or spread, 2021 to 22 Dec 2026:
+
+| Book | Trades | Pts/trade | Total | Win % | Avg loss |
+|---|---|---|---|---|---|
+| DD_NOSTOP | 1,029 | +11.6 | 11,926 | 47 | -55 |
+| DD_STOP | 1,208 | +9.7 | 11,662 | 32 | -27 |
+
+`tests/test_dd_nifty.py` checks the Python trades against TradingView for December 2026.
+
+```powershell
+.\run_dd.ps1                                            # paper day
+uv run python -m scalp.run_dd --once                    # check data and login
+uv run python -m scalp.dd_nifty --csv data\nifty_5m.csv # replay a CSV
+```
+
 ## Run
 
 ```powershell
@@ -119,7 +153,10 @@ uv run python -m scalp.backtest --fetch --bars 5000           # or fetch via TV_
 * The 17 Dec morning replay: 4 trades, +46.7 pts per full size; both losers were
   counter-ribbon ("early") entries. One morning proves nothing — run the backtest
   over a month and paper-trade before going live.
-* CPR from the formula may differ from the chart on falling hours; pin it with overrides.
+* **CPR here is wrong for the current chart settings (found 23 Dec, not fixed yet).** The chart
+  draws CPR from the previous 30 minutes (raw high/low, mid and 0.38/0.62 of the range), not from
+  the hourly Heikin-Ashi candle. B1 is the 1/12 row of the previous hour with the largest
+  |up - down| volume; B2 is the low/mid or mid/high VWAP band of the previous two hours.
 * Backtest fills `zone_touch` entries AT the zone with no slippage. Live/paper orders go out
   after the signal bar closes, so the loop re-prices the entry at the current price and skips
   it if RR < `SCALP_LIVE_MIN_RR` (1.2) or the price has already used half the planned risk.
