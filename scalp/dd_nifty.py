@@ -12,8 +12,11 @@ Entry, all four on the same CLOSED candle:
 The call side is the published rule set; the put side is a mirror image of it.
 
 Exit, whichever comes first:
-    SL   price touches the entry candle's low (call) / high (put). Fixed, never
-         trailed. Only when ``use_stop`` is True.
+    SL   price touches the stop. It is set once at entry and never trailed:
+           "candle"  entry candle's low (call) / high (put)
+           "line"    call: lowest of R1, the entry candle's low and the previous
+                     candle's low; put: highest of S1 and the two highs
+           "none"    no stop
     ST   SuperTrend flips against the trade (candle close)
     EOD  15:15
 
@@ -36,6 +39,7 @@ import pandas as pd
 from scalp.rules import LONG, SHORT, Event
 
 BAR = pd.Timedelta(minutes=5)
+STOPS = ("candle", "line", "none")
 SESSION_START, SESSION_END = time(9, 15), time(15, 30)
 
 
@@ -124,6 +128,8 @@ def build_dd_frame(df: pd.DataFrame, r: DDRules = DDRules()) -> pd.DataFrame:
     call = (f.trend == 1) & (f.rsi > r.rsi_long) & (f.close > f.r1) & (f.close > f.bb_up)
     put = (f.trend == -1) & (f.rsi < r.rsi_short) & (f.close < f.s1) & (f.close < f.bb_lo)
     f["signal"] = np.where(call, LONG, np.where(put, SHORT, 0))
+    f["line_long"] = np.minimum(f.r1, np.minimum(f.low, f.low.shift(1)))
+    f["line_short"] = np.maximum(f.s1, np.maximum(f.high, f.high.shift(1)))
     return f
 
 
@@ -142,9 +148,11 @@ class DDEngine:
     """Feed closed 5-minute rows with ``on_bar``; feed the forming candle with
     ``check_price`` so the stop fires inside the candle."""
 
-    def __init__(self, rules: DDRules = DDRules(), use_stop: bool = True, lots: int = 1,
+    def __init__(self, rules: DDRules = DDRules(), stop: str = "candle", lots: int = 1,
                  setup: str = "DD_STOP"):
-        self.rules, self.use_stop, self.lots, self.setup = rules, use_stop, lots, setup
+        if stop not in STOPS:
+            raise ValueError(f"stop must be one of {STOPS}, got {stop!r}")
+        self.rules, self.stop_mode, self.lots, self.setup = rules, stop, lots, setup
         self.position: Optional[DDPosition] = None
         self.trades: list[dict] = []
         self._exit_bar: Optional[pd.Timestamp] = None
@@ -164,7 +172,7 @@ class DDEngine:
         side = int(row["signal"])
         if side == 0 or end > r.last_entry or self._exit_bar == ts:
             return []
-        stop = float(row["low"] if side == LONG else row["high"]) if self.use_stop else float("nan")
+        stop = self._stop_price(row, side)
         p = self.position = DDPosition(int(ts.strftime("%y%m%d%H%M")), side, ts,
                                        float(row["close"]), stop)
         return [Event("ENTRY", ts, p.id, side, self.setup, self.lots, p.entry, reason="4/4",
@@ -174,12 +182,19 @@ class DDEngine:
     def check_price(self, ts: pd.Timestamp, open_: float, high: float, low: float) -> list[Event]:
         return [] if self.position is None else self._stop(ts, open_, high, low)
 
+    def _stop_price(self, row: pd.Series, side: int) -> float:
+        if self.stop_mode == "none":
+            return float("nan")
+        if self.stop_mode == "line":
+            return float(row["line_long"] if side == LONG else row["line_short"])
+        return float(row["low"] if side == LONG else row["high"])
+
     def abandon(self) -> None:
         self.position = None
 
     def _stop(self, ts, open_, high, low) -> list[Event]:
         p = self.position
-        if not self.use_stop or ts <= p.entry_time:
+        if self.stop_mode == "none" or ts <= p.entry_time:
             return []
         if p.side == LONG and low <= p.stop:
             return self._exit(ts, min(open_, p.stop), "SL")
@@ -198,8 +213,8 @@ class DDEngine:
                       final=True, detail={"pts": pts})]
 
 
-def replay(df: pd.DataFrame, use_stop: bool = True, rules: DDRules = DDRules()) -> pd.DataFrame:
-    engine = DDEngine(rules, use_stop)
+def replay(df: pd.DataFrame, stop: str = "candle", rules: DDRules = DDRules()) -> pd.DataFrame:
+    engine = DDEngine(rules, stop)
     for ts, row in build_dd_frame(df, rules).iterrows():
         engine.on_bar(ts, row)
     return pd.DataFrame(engine.trades)
@@ -212,11 +227,11 @@ def main(argv=None) -> int:
     ap.add_argument("--from", dest="start")
     args = ap.parse_args(argv)
     df = load_csv(args.csv)
-    for name, stop in (("entry-candle stop", True), ("no stop", False)):
+    for stop in STOPS:
         t = replay(df, stop)
         if args.start and not t.empty:
             t = t[t.entry_time >= pd.Timestamp(args.start)]
-        print(f"\n== {name}: {len(t)} trades")
+        print(f"\n== stop = {stop}: {len(t)} trades")
         if len(t):
             print(t.to_string(index=False))
             print(f"total {t.pts.sum():+.1f} pts | avg {t.pts.mean():+.1f} | wins {(t.pts > 0).mean():.0%}")

@@ -91,6 +91,6 @@ DD_LOTS=1
 DD_ITM_OFFSET=200
 # skip an entry when its candle closed more than this many seconds ago
 DD_MAX_LAG_SEC=90
-# dd_stop_journal.csv and dd_nostop_journal.csv are written here
+# dd_stop, dd_line and dd_nostop _journal.csv are written here
 DD_JOURNAL_DIR=logs
 DD_STATE_PATH=data/dd_state.json

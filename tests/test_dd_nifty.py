@@ -28,6 +28,15 @@ PINE = [
     ("2026-12-22 09:25", 25465.5, 25343.65, "ST", "13:45"),
 ]
 
+# same, stop at the R1/S1 line and the previous candle: (stop, exit, reason, exit time)
+PINE_LINE = [
+    (25995.80, 25612.35, "ST", "12:40"), (25588.45, 25655.25, "ST", "09:45"),
+    (25833.40, 26028.15, "ST", "12:00"), (25820.62, 25739.20, "EOD", "15:10"),
+    (25915.75, 25915.75, "SL", "14:25"), (25880.40, 25657.00, "EOD", "15:10"),
+    (25657.85, 25593.15, "ST", "10:40"), (25819.60, 25544.10, "EOD", "15:10"),
+    (25511.90, 25343.65, "ST", "13:45"),
+]
+
 
 @pytest.fixture(scope="module")
 def bars():
@@ -44,6 +53,24 @@ def test_december_trades_match_tradingview(bars):
     got = [(x.entry_time.strftime("%Y-%m-%d %H:%M"), x.entry, x.exit, x.reason,
             x.exit_time.strftime("%H:%M")) for x in t.itertuples()]
     assert got == PINE
+
+
+def test_line_stop_matches_tradingview(bars):
+    t = replay(bars, "line")
+    t = t[t.entry_time >= "2026-12-01"]
+    got = [(round(x.stop, 2), round(x.exit, 2), x.reason, x.exit_time.strftime("%H:%M"))
+           for x in t.itertuples()]
+    assert got == PINE_LINE
+
+
+def test_line_stop_uses_the_furthest_of_line_and_two_candles():
+    e = DDEngine(stop="line")
+    row = _row(100, 110, 98, 109, signal=1)
+    row["line_long"], row["line_short"] = 95.0, 120.0
+    e.on_bar(pd.Timestamp("2026-12-01 10:00"), row)
+    assert e.position.stop == 95.0
+    with pytest.raises(ValueError):
+        DDEngine(stop="trail")
 
 
 def test_23_dec_has_no_signal(bars):
@@ -118,7 +145,7 @@ def test_loop_trades_22_dec_on_paper_with_real_quotes(bars, tmp_path):
     k.ltp = 330.0
     _walk(loop, bars, "2026-12-22 13:50", "2026-12-22 15:15")
     assert loop.flat
-    for name in ("dd_stop", "dd_nostop"):
+    for name in ("dd_stop", "dd_line", "dd_nostop"):
         j = pd.read_csv(tmp_path / f"{name}_journal.csv")
         assert list(j.kind) == ["ENTRY", "EXIT"] and set(j["mode"]) == {"PAPER"}
         assert list(j.premium) == [250.0, 330.0]
@@ -129,7 +156,7 @@ def test_loop_trades_22_dec_on_paper_with_real_quotes(bars, tmp_path):
 def test_books_differ_on_17_dec(bars, tmp_path):
     loop = DDLoop(_cfg(tmp_path), FakeKotak(), state_path=str(tmp_path / "s.json"))
     _walk(loop, bars, "2026-12-17 09:20", "2026-12-17 15:15")
-    assert [b.engine.trades[0]["reason"] for b in loop.books] == ["SL", "ST"]
+    assert [b.engine.trades[0]["reason"] for b in loop.books] == ["SL", "ST", "ST"]
 
 
 def test_restart_resumes_the_open_trade(bars, tmp_path):

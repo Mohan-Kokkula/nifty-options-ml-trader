@@ -4,8 +4,9 @@ run_dd.py -- DD Nifty PAPER loop on 5-minute NSE:NIFTY. It cannot send orders.
     python -m scalp.run_dd            # trade the day on paper
     python -m scalp.run_dd --once     # one cycle, to check data and login
 
-Two paper books take the same entries, each with its own journal:
+Three paper books take the same entries, each with its own journal:
     DD_STOP     stop at the entry candle's low/high, else SuperTrend flip / 15:15
+    DD_LINE     stop beyond the R1/S1 line and the previous candle, else the same
     DD_NOSTOP   SuperTrend flip / 15:15 only
 Real Kotak option premiums are logged at every entry and exit when a Kotak
 session is available (SCALP_PAPER_USE_KOTAK=true).
@@ -42,9 +43,9 @@ START, FORCE_EXIT = time(9, 15), time(15, 20)
 
 
 class Book:
-    def __init__(self, name: str, use_stop: bool, cfg: ScalpConfig, client=None, notifier=None):
+    def __init__(self, name: str, stop: str, cfg: ScalpConfig, client=None, notifier=None):
         self.name = name
-        self.engine = DDEngine(use_stop=use_stop, lots=cfg.lots, setup=name)
+        self.engine = DDEngine(stop=stop, lots=cfg.lots, setup=name)
         folder = Path(cfg.journal_path)
         self.exe = ScalpExecutor(replace(cfg, journal_path=str(folder / f"{name.lower()}_journal.csv")),
                                  live=False, client=client, notifier=notifier, label=name)
@@ -53,8 +54,8 @@ class Book:
 class DDLoop:
     def __init__(self, cfg: ScalpConfig, client=None, notifier=None,
                  state_path: str = "data/dd_state.json", max_lag_sec: int = 90):
-        self.books = [Book("DD_STOP", True, cfg, client, notifier),
-                      Book("DD_NOSTOP", False, cfg, client, notifier)]
+        self.books = [Book(name, stop, cfg, client, notifier) for name, stop in
+                      (("DD_STOP", "candle"), ("DD_LINE", "line"), ("DD_NOSTOP", "none"))]
         self.state = Path(state_path)
         self.max_lag = max_lag_sec
         self.last_closed: Optional[pd.Timestamp] = None
@@ -106,7 +107,7 @@ class DDLoop:
     def _apply(self, b: Book, ev: Event, fresh: bool, last_px: float) -> None:
         if ev.kind == "ENTRY":
             p = b.engine.position
-            passed = b.engine.use_stop and p.side * (last_px - p.stop) <= 0
+            passed = b.engine.stop_mode != "none" and p.side * (last_px - p.stop) <= 0
             if not fresh or passed:
                 logger.warning("%s entry at %s skipped: %s", b.name, ev.time.strftime("%H:%M"),
                                "price is already beyond the stop" if passed else "data is late")

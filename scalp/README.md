@@ -100,11 +100,17 @@ Without the breakout-identifier condition it was ~0 even on Sep–Oct.
 | Daily pivots | close > R1 | close < S1 |
 | Bollinger (20, 2) | close > upper band | close < lower band |
 
-Exit: stop at the entry candle's low/high (fixed), else SuperTrend flip, else
+Exit: the book's stop (set at entry, never trailed), else SuperTrend flip, else
 15:15. Entry candles must close by 15:00. No entry on the candle that closed a trade.
 
-Two books take the same entries: `DD_STOP` (with the stop) and `DD_NOSTOP`. Compare
-`logs/dd_stop_journal.csv` with `logs/dd_nostop_journal.csv`; `premium` is the Kotak
+Three books take the same signals, each with its own `logs/<book>_journal.csv`:
+
+* `DD_STOP`: stop at the entry candle's low (call) / high (put)
+* `DD_LINE`: call stop at the lowest of R1, the entry candle's low and the previous
+  candle's low; put stop at the highest of S1 and the two highs
+* `DD_NOSTOP`: no stop
+
+Books can re-enter at different times after a stop. `premium` is the Kotak
 quote (0 = no quote, P&L is then a delta estimate and says so). There is no live switch.
 
 Pine backtest, index points before costs, no option decay or spread, 2021 to 22 Dec 2026:
@@ -113,6 +119,9 @@ Pine backtest, index points before costs, no option decay or spread, 2021 to 22 
 |---|---|---|---|---|---|
 | DD_NOSTOP | 1,029 | +11.6 | 11,926 | 47 | -55 |
 | DD_STOP | 1,208 | +9.7 | 11,662 | 32 | -27 |
+| DD_LINE | 1,062 | +11.3 | 12,000 | 44 | -47 |
+
+Trailing the previous one or two candles' low was tested and rejected (total 4,062 and 4,553).
 
 `tests/test_dd_nifty.py` checks the Python trades against TradingView for December 2026.
 
